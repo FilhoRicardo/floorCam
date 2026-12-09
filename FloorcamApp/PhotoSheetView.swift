@@ -6,6 +6,7 @@ struct PhotoSheetView: View {
 
     let photoID: String
     let image: UIImage
+    var isLiveCapture: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -13,15 +14,17 @@ struct PhotoSheetView: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .accessibilityIdentifier("sim-still-preview")
-                    .accessibilityLabel(FixtureLiterals.offAxisStillImageAccessibilityLabel)
+                    .accessibilityIdentifier(isLiveCapture ? "live-still-preview" : "sim-still-preview")
+                    .accessibilityLabel(
+                        isLiveCapture ? "LIVE STILL" : FixtureLiterals.offAxisStillImageAccessibilityLabel
+                    )
                 Text(photoID)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("sim-still-caption")
+                    .accessibilityIdentifier(isLiveCapture ? "live-still-caption" : "sim-still-caption")
             }
             .padding()
-            .navigationTitle("Simulated still")
+            .navigationTitle(isLiveCapture ? "Live still" : "Simulated still")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

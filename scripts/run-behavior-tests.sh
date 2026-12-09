@@ -13,6 +13,8 @@ swiftc -parse-as-library \
   "$ROOT/Sources/FloorcamCore/CaptureReviewSession.swift" \
   "$ROOT/Sources/FloorcamCore/SyntheticPlanPDF.swift" \
   "$ROOT/Sources/FloorcamCore/SimulatedStillCatalog.swift" \
+  "$ROOT/Sources/FloorcamCore/ARKitFieldProjection.swift" \
+  "$ROOT/Sources/FloorcamCore/LiveFrameAssessment.swift" \
   "$ROOT/Tests/BehaviorTestRunner/main.swift" \
   -o "$ROOT/.build/behavior-test"
 "$ROOT/.build/behavior-test"

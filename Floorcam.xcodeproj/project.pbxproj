@@ -17,6 +17,10 @@
 		AA0000010000000000000008 /* PhotoSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000100000000000000007 /* PhotoSheetView.swift */; };
 		AA0000010000000000000009 /* PlanPinAnnotations.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000100000000000000008 /* PlanPinAnnotations.swift */; };
 		AA0000010000000000000010 /* sim-still-off-axis.png in Resources */ = {isa = PBXBuildFile; fileRef = AA0000100000000000000009 /* sim-still-off-axis.png */; };
+		AA0000010000000000000011 /* LiveStillMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000100000000000000010 /* LiveStillMemoryStore.swift */; };
+		AA0000010000000000000012 /* ARKitFrameBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000100000000000000011 /* ARKitFrameBridge.swift */; };
+		AA0000010000000000000013 /* LiveCaptureViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000100000000000000012 /* LiveCaptureViewModel.swift */; };
+		AA0000010000000000000014 /* LiveCaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001000000000000000013 /* LiveCaptureView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,6 +33,10 @@
 		AA0000100000000000000007 /* PhotoSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoSheetView.swift; sourceTree = "<group>"; };
 		AA0000100000000000000008 /* PlanPinAnnotations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanPinAnnotations.swift; sourceTree = "<group>"; };
 		AA0000100000000000000009 /* sim-still-off-axis.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "sim-still-off-axis.png"; sourceTree = "<group>"; };
+		AA0000100000000000000010 /* LiveStillMemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveStillMemoryStore.swift; sourceTree = "<group>"; };
+		AA0000100000000000000011 /* ARKitFrameBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARKitFrameBridge.swift; sourceTree = "<group>"; };
+		AA0000100000000000000012 /* LiveCaptureViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCaptureViewModel.swift; sourceTree = "<group>"; };
+		AA00001000000000000000013 /* LiveCaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCaptureView.swift; sourceTree = "<group>"; };
 		AA0000200000000000000001 /* Floorcam.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Floorcam.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000200000000000000002 /* FloorcamUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FloorcamUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -63,6 +71,10 @@
 				AA0000100000000000000004 /* ReviewViewModel.swift */,
 				AA0000100000000000000007 /* PhotoSheetView.swift */,
 				AA0000100000000000000008 /* PlanPinAnnotations.swift */,
+				AA0000100000000000000010 /* LiveStillMemoryStore.swift */,
+				AA0000100000000000000011 /* ARKitFrameBridge.swift */,
+				AA0000100000000000000012 /* LiveCaptureViewModel.swift */,
+				AA00001000000000000000013 /* LiveCaptureView.swift */,
 				AA0000100000000000000005 /* synthetic-floor-plan.pdf */,
 				AA0000100000000000000009 /* sim-still-off-axis.png */,
 			);
@@ -188,6 +200,10 @@
 				AA0000010000000000000004 /* ReviewViewModel.swift in Sources */,
 				AA0000010000000000000008 /* PhotoSheetView.swift in Sources */,
 				AA0000010000000000000009 /* PlanPinAnnotations.swift in Sources */,
+				AA0000010000000000000011 /* LiveStillMemoryStore.swift in Sources */,
+				AA0000010000000000000012 /* ARKitFrameBridge.swift in Sources */,
+				AA0000010000000000000013 /* LiveCaptureViewModel.swift in Sources */,
+				AA0000010000000000000014 /* LiveCaptureView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -247,6 +263,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Floorcam uses the camera for live AR world tracking and capture stills.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -270,6 +287,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Floorcam uses the camera for live AR world tracking and capture stills.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

@@ -1,0 +1,330 @@
+import ARKit
+import AVFoundation
+import FloorcamCore
+import Observation
+import UIKit
+
+struct LiveCaptureResult {
+  var session: CaptureReviewSession
+  var pins: [PinSummary]
+  var stills: [String: UIImage]
+}
+
+@MainActor
+@Observable
+final class LiveCaptureViewModel: NSObject {
+  var previewImage: UIImage?
+  var statusMessage = "Checking device…"
+  var rejectionBanner: String?
+  var isSessionRunning = false
+  var recordedFieldA: CGPoint?
+  var recordedFieldB: CGPoint?
+  var capturedPinCount = 0
+
+  var canCommitLiveSession: Bool { capturedPinCount > 0 && !stillImages.isEmpty }
+
+  private var arSession = ARSession()
+  private var newestFrameTimestamp: TimeInterval?
+  private var newestEligibleTimestamp: TimeInterval?
+  private var lastFrameDeliveryUptime: TimeInterval?
+  private var cameraAuthorized = false
+  private let worldTrackingSupported = ARWorldTrackingConfiguration.isSupported
+
+  private var captureSession: CaptureReviewSession?
+  private var stillImages: [String: UIImage] = [:]
+  private var onFinish: ((LiveCaptureResult) -> Void)?
+
+  var arViewSession: ARSession { arSession }
+
+  func begin(onFinish: @escaping (LiveCaptureResult) -> Void) {
+    self.onFinish = onFinish
+    refreshAuthorization()
+    reloadCaptureSession()
+    startSessionIfPossible()
+  }
+
+  func pauseAndTeardown() {
+    arSession.pause()
+    isSessionRunning = false
+    clearFrameEligibility(clearPreview: true)
+  }
+
+  func dismissWithResults() {
+    guard canCommitLiveSession, let captureSession, let onFinish else { return }
+    let result = LiveCaptureResult(
+      session: captureSession,
+      pins: captureSession.allPins,
+      stills: stillImages
+    )
+    pauseAndTeardown()
+    onFinish(result)
+  }
+
+  private func reloadCaptureSession() {
+    do {
+      captureSession = try CaptureReviewSession.loadBundledSyntheticPlan()
+    } catch {
+      statusMessage = "Failed to load plan fixture: \(error.localizedDescription)"
+    }
+  }
+
+  private func refreshAuthorization() {
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized:
+      cameraAuthorized = true
+    case .notDetermined:
+      cameraAuthorized = false
+      AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+        Task { @MainActor in
+          self?.cameraAuthorized = granted
+          self?.updateGuidance()
+          self?.startSessionIfPossible()
+        }
+      }
+    default:
+      cameraAuthorized = false
+    }
+  }
+
+  private func startSessionIfPossible() {
+    guard worldTrackingSupported else {
+      statusMessage = LiveTrackingSnapshot(
+        trackingIsNormal: false,
+        worldMappingIsUsable: false,
+        cameraAuthorized: cameraAuthorized,
+        worldTrackingSupported: false
+      ).rejectionMessage(for: .captureStill)
+        ?? "World tracking unsupported."
+      rejectionBanner = statusMessage
+      return
+    }
+    guard cameraAuthorized else {
+      statusMessage = "Allow camera access to use live capture."
+      rejectionBanner = LiveTrackingSnapshot(
+        trackingIsNormal: false,
+        worldMappingIsUsable: false,
+        cameraAuthorized: false,
+        worldTrackingSupported: true
+      ).rejectionMessage(for: .captureStill)
+      return
+    }
+    clearFrameEligibility(clearPreview: true)
+    let config = ARWorldTrackingConfiguration()
+    config.worldAlignment = .gravity
+    config.planeDetection = []
+    arSession.delegate = self
+    arSession.run(config)
+    isSessionRunning = true
+    updateGuidance()
+  }
+
+  private func currentSnapshot(for frame: ARFrame) -> LiveTrackingSnapshot {
+    ARKitFrameBridge.trackingSnapshot(
+      frame: frame,
+      cameraAuthorized: cameraAuthorized,
+      worldTrackingSupported: worldTrackingSupported
+    )
+  }
+
+  private func updateGuidance() {
+    if recordedFieldA == nil {
+      statusMessage = "Stand on fixture mark A. Tap Record A when the viewfinder is stable."
+    } else if recordedFieldB == nil {
+      statusMessage = "Stand on fixture mark B. Tap Record B when the viewfinder is stable."
+    } else if captureSession?.allPins.isEmpty == true {
+      statusMessage = "Aim at the scene and tap Capture to place a pin on the plan."
+    } else {
+      statusMessage = "Captured \(capturedPinCount) still(s). Capture more or tap Done."
+    }
+  }
+
+  func recordMarkA() {
+    performAlignmentRecord { [weak self] field in
+      self?.recordedFieldA = field
+      self?.updateGuidance()
+    }
+  }
+
+  func recordMarkB() {
+    performAlignmentRecord { [weak self] field in
+      guard let self, let fieldA = recordedFieldA else { return }
+      recordedFieldB = field
+      alignSession(fieldA: fieldA, fieldB: field)
+      updateGuidance()
+    }
+  }
+
+  private func alignSession(fieldA: CGPoint, fieldB: CGPoint) {
+    guard var captureSession else { return }
+    do {
+      try captureSession.alignTwoKnownPoints(
+        fieldA: fieldA,
+        planA: FixtureLiterals.alignmentPlanA,
+        fieldB: fieldB,
+        planB: FixtureLiterals.alignmentPlanB
+      )
+      self.captureSession = captureSession
+      statusMessage = "Alignment locked. Capture stills to add pins."
+    } catch CaptureReviewError.degenerateAlignment(let reason) {
+      recordedFieldA = nil
+      recordedFieldB = nil
+      rejectionBanner = "Alignment rejected: \(reason). Re-record marks A and B."
+      updateGuidance()
+    } catch {
+      rejectionBanner = "Alignment failed: \(error.localizedDescription)"
+    }
+  }
+
+  private func performAlignmentRecord(store: @escaping (CGPoint) -> Void) {
+    guard let frame = frameForLiveAction(.recordAlignmentMark) else { return }
+    let snapshot = currentSnapshot(for: frame)
+    do {
+      let field = try ARKitFrameBridge.alignmentFieldPosition(from: frame, snapshot: snapshot)
+      rejectionBanner = nil
+      store(field)
+    } catch {
+      rejectionBanner = error.localizedDescription
+      clearFrameEligibility(clearPreview: false)
+    }
+  }
+
+  func captureStill() {
+    guard var captureSession else { return }
+    guard recordedFieldA != nil, recordedFieldB != nil else {
+      rejectionBanner = "Record alignment marks A and B first."
+      return
+    }
+    guard let frame = frameForLiveAction(.captureStill) else { return }
+    let snapshot = currentSnapshot(for: frame)
+    do {
+      let packet = try ARKitFrameBridge.capturePacket(from: frame, snapshot: snapshot)
+      _ = try captureSession.placeLiveCapture(fieldPosition: packet.fieldPosition, photoID: packet.photoID)
+      guard let image = UIImage(data: packet.jpegData) else {
+        throw LiveCaptureViewError.frameRejected("Could not decode captured still.")
+      }
+      stillImages[packet.photoID] = image
+      self.captureSession = captureSession
+      capturedPinCount += 1
+      rejectionBanner = nil
+      updateGuidance()
+    } catch {
+      rejectionBanner = error.localizedDescription
+      clearFrameEligibility(clearPreview: false)
+    }
+  }
+
+  /// Uses the session's current frame only; rejects stale or pre-interruption samples.
+  private func frameForLiveAction(_ operation: LiveCaptureOperation) -> ARFrame? {
+    guard isSessionRunning, LiveFrameMonotonicFreshness.hasRecentDelivery(
+      receivedAt: lastFrameDeliveryUptime, now: ProcessInfo.processInfo.systemUptime
+    ), let frame = arSession.currentFrame else {
+      rejectionBanner = "No fresh camera frame — wait for the viewfinder."
+      return nil
+    }
+    if let stale = LiveFrameMonotonicFreshness.rejectionMessage(
+      for: operation,
+      frameTimestamp: frame.timestamp,
+      newestFrameTimestamp: newestFrameTimestamp,
+      newestEligibleTimestamp: newestEligibleTimestamp
+    ) {
+      rejectionBanner = stale
+      return nil
+    }
+    return frame
+  }
+
+  private func clearFrameEligibility(clearPreview: Bool) {
+    newestFrameTimestamp = nil
+    newestEligibleTimestamp = nil
+    lastFrameDeliveryUptime = nil
+    if clearPreview {
+      previewImage = nil
+    }
+  }
+
+  private func resetTrackingCoordinateSystem() {
+    clearFrameEligibility(clearPreview: true)
+    recordedFieldA = nil
+    recordedFieldB = nil
+    capturedPinCount = 0
+    stillImages = [:]
+    reloadCaptureSession()
+    rejectionBanner = "Tracking reset — re-record marks A and B in this space."
+    updateGuidance()
+  }
+
+  private func updatePreview(from frame: ARFrame, deliveredAt: TimeInterval) {
+    guard isSessionRunning else { return }
+    if let newest = newestFrameTimestamp, frame.timestamp < newest {
+      resetTrackingCoordinateSystem()
+      return
+    }
+    newestFrameTimestamp = frame.timestamp
+    lastFrameDeliveryUptime = deliveredAt
+    previewImage = ARKitFrameBridge.previewImage(from: frame.capturedImage)
+    let snapshot = currentSnapshot(for: frame)
+    if let banner = snapshot.rejectionMessage(for: .captureStill) {
+      newestEligibleTimestamp = nil
+      rejectionBanner = banner
+    } else {
+      newestEligibleTimestamp = frame.timestamp
+      if rejectionBanner?.hasPrefix("Cannot capture") == true
+        || rejectionBanner?.hasPrefix("Cannot record") == true
+        || rejectionBanner?.hasPrefix("frame is stale") == true
+        || rejectionBanner?.hasPrefix("frame is from before") == true
+      {
+        rejectionBanner = nil
+      }
+    }
+  }
+}
+
+extension LiveCaptureViewModel: ARSessionDelegate {
+  nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    let deliveredAt = ProcessInfo.processInfo.systemUptime
+    Task { @MainActor in
+      updatePreview(from: frame, deliveredAt: deliveredAt)
+    }
+  }
+
+  nonisolated func sessionWasInterrupted(_ session: ARSession) {
+    Task { @MainActor in
+      resetTrackingCoordinateSystem()
+      rejectionBanner = "Session interrupted — re-record marks A and B after tracking returns."
+    }
+  }
+
+  nonisolated func sessionInterruptionEnded(_ session: ARSession) {
+    Task { @MainActor in
+      clearFrameEligibility(clearPreview: true)
+      resetTrackingCoordinateSystem()
+    }
+  }
+
+  nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+    Task { @MainActor in
+      clearFrameEligibility(clearPreview: true)
+      resetTrackingCoordinateSystem()
+      rejectionBanner = "AR session failed — relaunch live mode. \(error.localizedDescription)"
+    }
+  }
+
+  nonisolated func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+    Task { @MainActor in
+      clearFrameEligibility(clearPreview: false)
+      switch camera.trackingState {
+      case .notAvailable:
+        resetTrackingCoordinateSystem()
+        rejectionBanner = "Tracking unavailable — relaunch live mode or move to a textured area."
+      case .limited:
+        newestEligibleTimestamp = nil
+        rejectionBanner = "Tracking limited — capture disabled until stable."
+      case .normal:
+        if rejectionBanner?.hasPrefix("Tracking") == true {
+          rejectionBanner = nil
+        }
+      }
+      updateGuidance()
+    }
+  }
+}

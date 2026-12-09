@@ -45,6 +45,15 @@ public struct CaptureReviewSession: Sendable {
     }
 
     public mutating func placeSimulatedStill(fieldPosition: CGPoint, photoID: String) throws -> PinID {
+        try placeCapture(fieldPosition: fieldPosition, photoID: photoID)
+    }
+
+    /// Places a pin from a live ARKit capture (field pose paired with the same frame’s still).
+    public mutating func placeLiveCapture(fieldPosition: CGPoint, photoID: String) throws -> PinID {
+        try placeCapture(fieldPosition: fieldPosition, photoID: photoID)
+    }
+
+    private mutating func placeCapture(fieldPosition: CGPoint, photoID: String) throws -> PinID {
         guard let mapping else { throw CaptureReviewError.notAligned }
         let planPoint = mapping.planPoint(forField: fieldPosition)
         let id = PinID(rawValue: UUID().uuidString)
