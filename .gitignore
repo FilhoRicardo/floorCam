@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.derivedData/
+DerivedData/
+.cache/
+.swiftpm/
+.swiftpm-cache/
+.swiftpm-security/
+.agents/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+.env
+.env.*
