@@ -4,6 +4,7 @@ import SwiftUI
 
 struct PlanReviewScreen: View {
     @State private var model = ReviewViewModel()
+    @State private var showLiveCapture = false
 
     var body: some View {
         @Bindable var model = model
@@ -18,8 +19,23 @@ struct PlanReviewScreen: View {
                 .padding()
         }
         .onAppear { model.loadFixture() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Live iPhone") { showLiveCapture = true }
+                    .accessibilityIdentifier("open-live-iphone")
+            }
+        }
+        .fullScreenCover(isPresented: $showLiveCapture) {
+            LiveCaptureView { result in
+                model.applyLiveCaptureResult(result)
+            }
+        }
         .sheet(item: $model.presentedPhoto) { photo in
-            PhotoSheetView(photoID: photo.photoID, image: photo.image)
+            PhotoSheetView(
+                photoID: photo.photoID,
+                image: photo.image,
+                isLiveCapture: photo.photoID.hasPrefix("live-")
+            )
         }
     }
 }

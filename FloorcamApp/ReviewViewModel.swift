@@ -14,6 +14,7 @@ final class ReviewViewModel {
 
     private var session: CaptureReviewSession?
     private var alignmentPlanPoints: [CGPoint] = []
+    private let liveStillStore = LiveStillMemoryStore()
 
     struct PresentedPhoto: Identifiable {
         let id: String
@@ -33,8 +34,20 @@ final class ReviewViewModel {
         }
     }
 
+    func applyLiveCaptureResult(_ result: LiveCaptureResult) {
+        guard !result.pins.isEmpty, !result.stills.isEmpty else { return }
+        session = result.session
+        alignmentPlanPoints = []
+        pins = result.pins
+        presentedPhoto = nil
+        for (photoID, image) in result.stills {
+            liveStillStore.store(image, forPhotoID: photoID)
+        }
+        statusMessage = "Live capture: \(result.pins.count) pin(s) on the plan. Tap a pin to open its still."
+    }
+
     func handlePlanTap(at planPoint: CGPoint) {
-        guard var session else { return }
+        guard !pins.contains(where: { $0.photoID.hasPrefix("live-") }), var session else { return }
         if alignmentPlanPoints.count < 2 {
             alignmentPlanPoints.append(snapAlignmentTap(planPoint))
             if alignmentPlanPoints.count == 2 {
@@ -89,11 +102,18 @@ final class ReviewViewModel {
         do {
             _ = try session.openPin(pin.id)
             self.session = session
-            guard let name = SimulatedStillCatalog.bundledImageName(forPhotoID: photoID),
-                  let url = bundledSimulatedStillURL(named: name),
-                  let image = UIImage(contentsOfFile: url.path)
-            else {
-                statusMessage = "Missing simulated still asset for \(photoID)"
+            let image: UIImage?
+            if let live = liveStillStore.image(forPhotoID: photoID) {
+                image = live
+            } else if let name = SimulatedStillCatalog.bundledImageName(forPhotoID: photoID),
+                      let url = bundledSimulatedStillURL(named: name)
+            {
+                image = UIImage(contentsOfFile: url.path)
+            } else {
+                image = nil
+            }
+            guard let image else {
+                statusMessage = "Missing still image for \(photoID)"
                 return
             }
             presentedPhoto = PresentedPhoto(id: photoID, photoID: photoID, image: image)

@@ -68,6 +68,49 @@ enum BehaviorTestRunner {
         guard opened == FixtureLiterals.offAxisPhotoID else {
             throw TestFailure("opened wrong photo: \(opened)")
         }
+
+        var matrix = [CGFloat](repeating: 0, count: 16)
+        matrix[0] = 1
+        matrix[5] = 1
+        matrix[10] = 1
+        matrix[15] = 1
+        matrix[12] = FixtureLiterals.offAxisFieldCapture.x
+        matrix[14] = -FixtureLiterals.offAxisFieldCapture.y
+        guard let projected = ARKitFieldProjection.horizontalCameraFieldPosition(columnMajor4x4: matrix) else {
+            throw TestFailure("ARKit horizontal projection failed")
+        }
+        try assertClose(projected.x, FixtureLiterals.offAxisFieldCapture.x)
+        try assertClose(projected.y, FixtureLiterals.offAxisFieldCapture.y)
+
+        var liveSession = CaptureReviewSession(planPDF: pdf)
+        try liveSession.alignTwoKnownPoints(
+            fieldA: FixtureLiterals.alignmentFieldA,
+            planA: FixtureLiterals.alignmentPlanA,
+            fieldB: FixtureLiterals.alignmentFieldB,
+            planB: FixtureLiterals.alignmentPlanB
+        )
+        let livePin = try liveSession.placeLiveCapture(
+            fieldPosition: FixtureLiterals.offAxisFieldCapture,
+            photoID: "live-behavior-still"
+        )
+        let livePlan = liveSession.planPosition(for: livePin)
+        try assertClose(livePlan.x, FixtureLiterals.offAxisPlanMark.x)
+        try assertClose(livePlan.y, FixtureLiterals.offAxisPlanMark.y)
+
+        guard LiveFrameMonotonicFreshness.hasRecentDelivery(receivedAt: 12, now: 12.1),
+              !LiveFrameMonotonicFreshness.hasRecentDelivery(receivedAt: 12, now: 13),
+              !LiveFrameMonotonicFreshness.hasRecentDelivery(receivedAt: nil, now: 13)
+        else { throw TestFailure("stopped or absent AR frame stream must not be eligible") }
+
+        let stale = LiveFrameMonotonicFreshness.rejectionMessage(
+            for: .captureStill,
+            frameTimestamp: 0.5,
+            newestFrameTimestamp: 1.0,
+            newestEligibleTimestamp: 1.0
+        )
+        if stale == nil || !stale!.contains("stale") {
+            throw TestFailure("expected stale frame rejection")
+        }
     }
 
     private static func assertClose(_ actual: CGFloat, _ expected: CGFloat, tolerance: CGFloat = 0.5) throws {
