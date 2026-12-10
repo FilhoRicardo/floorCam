@@ -14,6 +14,7 @@ enum ReviewPlanSource: Equatable {
 final class ReviewViewModel {
     var viewport = ReviewViewport(scale: 1, contentOffset: .zero, pageHeight: FixtureLiterals.pageHeight)
     var pins: [PinSummary] = []
+    var unplacedStills: [UnplacedStillSummary] = []
     var presentedPhoto: PresentedPhoto?
     var statusMessage = "Align two known plan points, then review pins."
 
@@ -29,6 +30,7 @@ final class ReviewViewModel {
         let id: String
         let photoID: String
         let image: UIImage
+        var unplacedReason: String? = nil
     }
 
     var usesBundledSyntheticPlan: Bool {
@@ -105,6 +107,7 @@ final class ReviewViewModel {
             selectedPageIndex = 0
             planReferencePoints = []
             pins = []
+            unplacedStills = []
             presentedPhoto = nil
             statusMessage = "Tap alignment marks A and B on the plan."
         } catch {
@@ -140,6 +143,7 @@ final class ReviewViewModel {
             session = document.captureSession
             planReferencePoints = []
             pins = []
+            unplacedStills = []
             presentedPhoto = nil
             if document.pageCount > 1 {
                 statusMessage = "Choose a page, then tap two plan reference points before live capture."
@@ -163,6 +167,7 @@ final class ReviewViewModel {
             session = updated.captureSession
             planReferencePoints = []
             pins = []
+            unplacedStills = []
             presentedPhoto = nil
             statusMessage = "Tap two plan reference points on this page before live capture."
         } catch let error as LocalPlanDocumentError {
@@ -173,15 +178,24 @@ final class ReviewViewModel {
     }
 
     func applyLiveCaptureResult(_ result: LiveCaptureResult) {
-        guard !result.pins.isEmpty, !result.stills.isEmpty else { return }
+        guard (!result.pins.isEmpty || !result.unplacedStills.isEmpty), !result.stills.isEmpty else { return }
         session = result.session
         planReferencePoints = []
         pins = result.pins
+        unplacedStills = result.unplacedStills
         presentedPhoto = nil
         for (photoID, image) in result.stills {
             liveStillStore.store(image, forPhotoID: photoID)
         }
-        statusMessage = "Live capture: \(result.pins.count) pin(s) on the plan. Tap a pin to open its still."
+        if result.unplacedStills.isEmpty {
+            statusMessage = "Live capture: \(result.pins.count) pin(s) on the plan. Tap a pin to open its still."
+        } else if result.pins.isEmpty {
+            statusMessage =
+                "Live capture: \(result.unplacedStills.count) unplaced still(s) for review (no plan pins)."
+        } else {
+            statusMessage =
+                "Live capture: \(result.pins.count) pin(s), \(result.unplacedStills.count) unplaced still(s). Tap to review."
+        }
     }
 
     func handlePlanTap(at planPoint: CGPoint) {
@@ -265,6 +279,17 @@ final class ReviewViewModel {
             }
         }
         return planPoint
+    }
+
+    func openUnplacedStill(photoID: String) {
+        guard let still = unplacedStills.first(where: { $0.photoID == photoID }) else { return }
+        guard let image = liveStillStore.image(forPhotoID: photoID) else {
+            statusMessage = "Missing still image for \(photoID)"
+            return
+        }
+        presentedPhoto = PresentedPhoto(
+            id: photoID, photoID: photoID, image: image, unplacedReason: still.reason
+        )
     }
 
     func openPin(photoID: String) {

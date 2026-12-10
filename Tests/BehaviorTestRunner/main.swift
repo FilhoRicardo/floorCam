@@ -113,6 +113,44 @@ enum BehaviorTestRunner {
         if stale == nil || !stale!.contains("stale") {
             throw TestFailure("expected stale frame rejection")
         }
+
+        try runUncertainStillBehaviorTests(pdf: pdf)
+    }
+
+    private static func runUncertainStillBehaviorTests(pdf: Data) throws {
+        var session = CaptureReviewSession(planPDF: pdf)
+        try session.alignTwoKnownPoints(
+            fieldA: FixtureLiterals.alignmentFieldA,
+            planA: FixtureLiterals.alignmentPlanA,
+            fieldB: FixtureLiterals.alignmentFieldB,
+            planB: FixtureLiterals.alignmentPlanB
+        )
+        _ = try session.placeSimulatedStill(
+            fieldPosition: FixtureLiterals.offAxisFieldCapture,
+            photoID: FixtureLiterals.offAxisPhotoID
+        )
+        _ = try session.placeLiveCapture(
+            fieldPosition: FixtureLiterals.offAxisFieldCapture,
+            photoID: "live-before-reset"
+        )
+        session.invalidateFieldAlignmentPreservingIndependentPins(unplacedReason: "reset")
+        guard session.allPins.count == 1,
+              session.allUnplacedStills.count == 1,
+              session.allUnplacedStills[0].photoID == "live-before-reset"
+        else {
+            throw TestFailure("expected simulated pin kept and live pin demoted")
+        }
+
+        let limited = LiveTrackingSnapshot(
+            trackingIsNormal: false,
+            trackingIsLimited: true,
+            worldMappingIsUsable: true,
+            cameraAuthorized: true,
+            worldTrackingSupported: true
+        )
+        guard limited.uncertainCaptureReason != nil, !limited.allowsPlacedCapture else {
+            throw TestFailure("limited tracking should allow uncertain still reason")
+        }
     }
 
     private static func runLocalPlanDocumentBehaviorTests(pdf: Data) throws {
