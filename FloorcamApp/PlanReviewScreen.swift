@@ -20,6 +20,23 @@ struct PlanReviewScreen: View {
             if !model.usesBundledSyntheticPlan {
                 liveCaptureButton
             }
+            if !model.unplacedStills.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(model.unplacedStills, id: \.photoID) { still in
+                            Button {
+                                model.openUnplacedStill(photoID: still.photoID)
+                            } label: {
+                                Text("Unplaced")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("unplaced-still-\(still.photoID)")
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
             if model.pageCount > 1 {
                 Picker("Page", selection: $model.selectedPageIndex) {
                     ForEach(0 ..< model.pageCount, id: \.self) { index in
@@ -88,7 +105,8 @@ struct PlanReviewScreen: View {
             PhotoSheetView(
                 photoID: photo.photoID,
                 image: photo.image,
-                isLiveCapture: photo.photoID.hasPrefix("live-")
+                isLiveCapture: photo.photoID.hasPrefix("live-"),
+                unplacedReason: photo.unplacedReason
             )
         }
     }

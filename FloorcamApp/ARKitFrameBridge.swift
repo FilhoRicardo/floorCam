@@ -30,8 +30,13 @@ enum ARKitFrameBridge {
       default: false
       }
     }()
-  return LiveTrackingSnapshot(
+    let trackingLimited: Bool = {
+      if case .limited = frame.camera.trackingState { return true }
+      return false
+    }()
+    return LiveTrackingSnapshot(
       trackingIsNormal: frame.camera.trackingState == .normal,
+      trackingIsLimited: trackingLimited,
       worldMappingIsUsable: mappingUsable,
       cameraAuthorized: cameraAuthorized,
       worldTrackingSupported: worldTrackingSupported
@@ -57,6 +62,31 @@ enum ARKitFrameBridge {
       throw LiveCaptureViewError.frameRejected("Could not encode still image.")
     }
     return LiveCapturePacket(photoID: photoID, fieldPosition: field, jpegData: jpeg)
+  }
+
+  /// Encodes a still from this frame without reading camera pose (uncertain tracking).
+  static func uncertainStillPacket(
+    from frame: ARFrame,
+    snapshot: LiveTrackingSnapshot,
+    fallbackReason: String,
+    photoID: String = "live-\(UUID().uuidString)",
+    jpegQuality: CGFloat = 0.85
+  ) throws -> LiveUncertainStillPacket {
+    guard snapshot.cameraAuthorized, snapshot.worldTrackingSupported else {
+      throw LiveCaptureViewError.frameRejected(
+        snapshot.rejectionMessage(for: .captureStill)
+          ?? "Cannot capture still — tracking is not ready."
+      )
+    }
+    let image = try stillImage(from: frame.capturedImage)
+    guard let jpeg = image.jpegData(compressionQuality: jpegQuality) else {
+      throw LiveCaptureViewError.frameRejected("Could not encode still image.")
+    }
+    return LiveUncertainStillPacket(
+      photoID: photoID,
+      jpegData: jpeg,
+      reason: snapshot.uncertainCaptureReason ?? fallbackReason
+    )
   }
 
   static func alignmentFieldPosition(

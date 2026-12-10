@@ -7,6 +7,7 @@ struct PhotoSheetView: View {
     let photoID: String
     let image: UIImage
     var isLiveCapture: Bool = false
+    var unplacedReason: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -18,13 +19,18 @@ struct PhotoSheetView: View {
                     .accessibilityLabel(
                         isLiveCapture ? "LIVE STILL" : FixtureLiterals.offAxisStillImageAccessibilityLabel
                     )
+                if let unplacedReason {
+                    Text(unplacedReason)
+                        .font(.footnote)
+                        .accessibilityIdentifier("unplaced-still-reason")
+                }
                 Text(photoID)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier(isLiveCapture ? "live-still-caption" : "sim-still-caption")
             }
             .padding()
-            .navigationTitle(isLiveCapture ? "Live still" : "Simulated still")
+            .navigationTitle(unplacedReason != nil ? "Unplaced still" : (isLiveCapture ? "Live still" : "Simulated still"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

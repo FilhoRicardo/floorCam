@@ -92,7 +92,7 @@ struct LiveCaptureView: View {
         Button("Capture") { model.captureStill() }
           .buttonStyle(.borderedProminent)
           .tint(.orange)
-          .disabled(model.recordedFieldB == nil)
+          .disabled(!model.isSessionRunning)
           .accessibilityIdentifier("live-capture")
       }
       .padding()

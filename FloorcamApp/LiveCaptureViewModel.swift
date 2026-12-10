@@ -7,6 +7,7 @@ import UIKit
 struct LiveCaptureResult {
   var session: CaptureReviewSession
   var pins: [PinSummary]
+  var unplacedStills: [UnplacedStillSummary]
   var stills: [String: UIImage]
 }
 
@@ -20,8 +21,11 @@ final class LiveCaptureViewModel: NSObject {
   var recordedFieldA: CGPoint?
   var recordedFieldB: CGPoint?
   var capturedPinCount = 0
+  var capturedUnplacedCount = 0
 
-  var canCommitLiveSession: Bool { capturedPinCount > 0 && !stillImages.isEmpty }
+  var canCommitLiveSession: Bool {
+    (capturedPinCount > 0 || capturedUnplacedCount > 0) && !stillImages.isEmpty
+  }
 
   private var arSession = ARSession()
   private var newestFrameTimestamp: TimeInterval?
@@ -61,6 +65,7 @@ final class LiveCaptureViewModel: NSObject {
     let result = LiveCaptureResult(
       session: captureSession,
       pins: captureSession.allPins,
+      unplacedStills: captureSession.allUnplacedStills,
       stills: stillImages
     )
     pauseAndTeardown()
@@ -149,8 +154,22 @@ final class LiveCaptureViewModel: NSObject {
     } else if captureSession?.allPins.isEmpty == true {
       statusMessage = "Aim at the scene and tap Capture to place a pin on the plan."
     } else {
-      statusMessage = "Captured \(capturedPinCount) still(s). Capture more or tap Done."
+      let unplacedNote = capturedUnplacedCount > 0
+        ? ", \(capturedUnplacedCount) unplaced for review"
+        : ""
+      statusMessage =
+        "Captured \(capturedPinCount) pin(s)\(unplacedNote). Capture more or tap Done."
     }
+  }
+
+  private func syncCaptureCountsFromSession() {
+    guard let captureSession else {
+      capturedPinCount = 0
+      capturedUnplacedCount = 0
+      return
+    }
+    capturedPinCount = captureSession.allPins.count
+    capturedUnplacedCount = captureSession.allUnplacedStills.count
   }
 
   func recordMarkA() {
@@ -205,27 +224,84 @@ final class LiveCaptureViewModel: NSObject {
 
   func captureStill() {
     guard var captureSession else { return }
-    guard recordedFieldA != nil, recordedFieldB != nil else {
-      rejectionBanner = "Record alignment marks A and B first."
-      return
-    }
-    guard let frame = frameForLiveAction(.captureStill) else { return }
+    let hasAlignment = recordedFieldA != nil && recordedFieldB != nil
+    guard let frame = frameForFreshCameraImage(.captureStill) else { return }
     let snapshot = currentSnapshot(for: frame)
     do {
-      let packet = try ARKitFrameBridge.capturePacket(from: frame, snapshot: snapshot)
-      _ = try captureSession.placeLiveCapture(fieldPosition: packet.fieldPosition, photoID: packet.photoID)
-      guard let image = UIImage(data: packet.jpegData) else {
+      if hasAlignment, snapshot.allowsPlacedCapture,
+         LiveFrameMonotonicFreshness.rejectionMessage(
+           for: .captureStill,
+           frameTimestamp: frame.timestamp,
+           newestFrameTimestamp: newestFrameTimestamp,
+           newestEligibleTimestamp: newestEligibleTimestamp
+         ) == nil
+      {
+        let packet = try ARKitFrameBridge.capturePacket(from: frame, snapshot: snapshot)
+        _ = try captureSession.placeLiveCapture(
+          fieldPosition: packet.fieldPosition,
+          photoID: packet.photoID
+        )
+        guard let image = UIImage(data: packet.jpegData) else {
+          throw LiveCaptureViewError.frameRejected("Could not decode captured still.")
+        }
+        stillImages[packet.photoID] = image
+        self.captureSession = captureSession
+        syncCaptureCountsFromSession()
+        rejectionBanner = nil
+        updateGuidance()
+        return
+      }
+
+      if let stale = LiveFrameMonotonicFreshness.rejectionMessageForImageFreshness(
+        for: .captureStill,
+        frameTimestamp: frame.timestamp,
+        newestFrameTimestamp: newestFrameTimestamp
+      ) {
+        throw LiveCaptureViewError.frameRejected(stale)
+      }
+
+      let fallbackReason = hasAlignment
+        ? "Camera position is not reliable yet — photo saved without a plan pin."
+        : "Alignment is not ready — photo saved without a plan pin."
+      let uncertain = try ARKitFrameBridge.uncertainStillPacket(
+        from: frame, snapshot: snapshot, fallbackReason: fallbackReason
+      )
+      captureSession.registerUnplacedStill(photoID: uncertain.photoID, reason: uncertain.reason)
+      guard let image = UIImage(data: uncertain.jpegData) else {
         throw LiveCaptureViewError.frameRejected("Could not decode captured still.")
       }
-      stillImages[packet.photoID] = image
+      stillImages[uncertain.photoID] = image
       self.captureSession = captureSession
-      capturedPinCount += 1
-      rejectionBanner = nil
+      syncCaptureCountsFromSession()
+      rejectionBanner = uncertain.reason
       updateGuidance()
     } catch {
       rejectionBanner = error.localizedDescription
       clearFrameEligibility(clearPreview: false)
     }
+  }
+
+  /// Fresh frame for capture; rejects stale buffers but not tracking eligibility (placed vs unplaced is decided later).
+  private func frameForFreshCameraImage(_ operation: LiveCaptureOperation) -> ARFrame? {
+    guard isSessionRunning,
+          LiveFrameMonotonicFreshness.hasRecentDelivery(
+            receivedAt: lastFrameDeliveryUptime,
+            now: ProcessInfo.processInfo.systemUptime
+          ),
+          let frame = arSession.currentFrame
+    else {
+      rejectionBanner = "No fresh camera frame — wait for the viewfinder."
+      return nil
+    }
+    if let stale = LiveFrameMonotonicFreshness.rejectionMessageForImageFreshness(
+      for: operation,
+      frameTimestamp: frame.timestamp,
+      newestFrameTimestamp: newestFrameTimestamp
+    ) {
+      rejectionBanner = stale
+      return nil
+    }
+    return frame
   }
 
   /// Uses the session's current frame only; rejects stale or pre-interruption samples.
@@ -257,13 +333,18 @@ final class LiveCaptureViewModel: NSObject {
     }
   }
 
-  private func resetTrackingCoordinateSystem() {
+  private func resetTrackingCoordinateSystem(unplacedReason: String) {
     clearFrameEligibility(clearPreview: true)
     recordedFieldA = nil
     recordedFieldB = nil
-    capturedPinCount = 0
-    stillImages = [:]
-    reloadCaptureSession()
+    if var captureSession {
+      captureSession.invalidateFieldAlignmentPreservingIndependentPins(unplacedReason: unplacedReason)
+      self.captureSession = captureSession
+      syncCaptureCountsFromSession()
+    } else {
+      reloadCaptureSession()
+      syncCaptureCountsFromSession()
+    }
     rejectionBanner = "Tracking reset — re-record marks A and B in this space."
     updateGuidance()
   }
@@ -271,25 +352,30 @@ final class LiveCaptureViewModel: NSObject {
   private func updatePreview(from frame: ARFrame, deliveredAt: TimeInterval) {
     guard isSessionRunning else { return }
     if let newest = newestFrameTimestamp, frame.timestamp < newest {
-      resetTrackingCoordinateSystem()
+      resetTrackingCoordinateSystem(
+        unplacedReason: "Coordinate system reset — re-align before using this still on the plan."
+      )
       return
     }
     newestFrameTimestamp = frame.timestamp
     lastFrameDeliveryUptime = deliveredAt
     previewImage = ARKitFrameBridge.previewImage(from: frame.capturedImage)
     let snapshot = currentSnapshot(for: frame)
-    if let banner = snapshot.rejectionMessage(for: .captureStill) {
-      newestEligibleTimestamp = nil
-      rejectionBanner = banner
-    } else {
+    if snapshot.allowsPlacedCapture {
       newestEligibleTimestamp = frame.timestamp
       if rejectionBanner?.hasPrefix("Cannot capture") == true
-        || rejectionBanner?.hasPrefix("Cannot record") == true
         || rejectionBanner?.hasPrefix("frame is stale") == true
         || rejectionBanner?.hasPrefix("frame is from before") == true
       {
         rejectionBanner = nil
       }
+    } else if snapshot.uncertainCaptureReason != nil {
+      newestEligibleTimestamp = nil
+    } else if let banner = snapshot.rejectionMessage(for: .captureStill) {
+      newestEligibleTimestamp = nil
+      rejectionBanner = banner
+    } else {
+      newestEligibleTimestamp = frame.timestamp
     }
   }
 }
@@ -304,7 +390,9 @@ extension LiveCaptureViewModel: ARSessionDelegate {
 
   nonisolated func sessionWasInterrupted(_ session: ARSession) {
     Task { @MainActor in
-      resetTrackingCoordinateSystem()
+      resetTrackingCoordinateSystem(
+        unplacedReason: "Session interrupted — re-align before placing this still on the plan."
+      )
       rejectionBanner = "Session interrupted — re-record marks A and B after tracking returns."
     }
   }
@@ -312,14 +400,18 @@ extension LiveCaptureViewModel: ARSessionDelegate {
   nonisolated func sessionInterruptionEnded(_ session: ARSession) {
     Task { @MainActor in
       clearFrameEligibility(clearPreview: true)
-      resetTrackingCoordinateSystem()
+      resetTrackingCoordinateSystem(
+        unplacedReason: "Session interrupted — re-align before placing this still on the plan."
+      )
     }
   }
 
   nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
     Task { @MainActor in
       clearFrameEligibility(clearPreview: true)
-      resetTrackingCoordinateSystem()
+      resetTrackingCoordinateSystem(
+        unplacedReason: "AR session failed — re-align before placing this still on the plan."
+      )
       rejectionBanner = "AR session failed — relaunch live mode. \(error.localizedDescription)"
     }
   }
@@ -329,11 +421,13 @@ extension LiveCaptureViewModel: ARSessionDelegate {
       clearFrameEligibility(clearPreview: false)
       switch camera.trackingState {
       case .notAvailable:
-        resetTrackingCoordinateSystem()
+        resetTrackingCoordinateSystem(
+          unplacedReason: "Tracking lost — re-align before placing this still on the plan."
+        )
         rejectionBanner = "Tracking unavailable — relaunch live mode or move to a textured area."
       case .limited:
         newestEligibleTimestamp = nil
-        rejectionBanner = "Tracking limited — capture disabled until stable."
+        rejectionBanner = "Tracking limited — pin placement paused; Capture can save photos for review."
       case .normal:
         if rejectionBanner?.hasPrefix("Tracking") == true {
           rejectionBanner = nil
