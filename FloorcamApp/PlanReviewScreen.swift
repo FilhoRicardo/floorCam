@@ -1,10 +1,13 @@
 import FloorcamCore
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PlanReviewScreen: View {
     @State private var model = ReviewViewModel()
     @State private var showLiveCapture = false
+    @State private var showPDFImporter = false
+    @State private var pendingLiveContext: LiveCapturePlanContext?
 
     var body: some View {
         @Bindable var model = model
@@ -13,20 +16,71 @@ struct PlanReviewScreen: View {
                 .font(.footnote)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
+                .accessibilityIdentifier("plan-status")
+            if !model.usesBundledSyntheticPlan {
+                liveCaptureButton
+            }
+            if model.pageCount > 1 {
+                Picker("Page", selection: $model.selectedPageIndex) {
+                    ForEach(0 ..< model.pageCount, id: \.self) { index in
+                        Text("Page \(index + 1)").tag(index)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .accessibilityIdentifier("plan-page-picker")
+                .onChange(of: model.selectedPageIndex) { _, newValue in
+                    model.selectPage(index: newValue)
+                }
+            }
             PlanPDFCanvas(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .padding()
         }
-        .onAppear { model.loadFixture() }
+        .onAppear {
+            model.loadFixture()
+            model.applyUITestLaunchArguments()
+        }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Live iPhone") { showLiveCapture = true }
-                    .accessibilityIdentifier("open-live-iphone")
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Open PDF") { showPDFImporter = true }
+                    .accessibilityIdentifier("open-local-pdf")
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !model.usesBundledSyntheticPlan {
+                    Button("Synthetic demo") { model.loadFixture() }
+                        .accessibilityIdentifier("use-synthetic-demo")
+                }
+                if model.usesBundledSyntheticPlan {
+                    liveCaptureButton
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showPDFImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case let .success(urls):
+                guard let url = urls.first else { return }
+                guard url.startAccessingSecurityScopedResource() else {
+                    model.importLocalPDF(data: Data())
+                    return
+                }
+                defer { url.stopAccessingSecurityScopedResource() }
+                if let data = try? Data(contentsOf: url) {
+                    model.importLocalPDF(data: data)
+                } else {
+                    model.importLocalPDF(data: Data())
+                }
+            case .failure:
+                model.importLocalPDF(data: Data())
             }
         }
         .fullScreenCover(isPresented: $showLiveCapture) {
-            LiveCaptureView { result in
+            LiveCaptureView(localPlanContext: pendingLiveContext) { result in
                 model.applyLiveCaptureResult(result)
             }
         }
@@ -37,6 +91,15 @@ struct PlanReviewScreen: View {
                 isLiveCapture: photo.photoID.hasPrefix("live-")
             )
         }
+    }
+
+    private var liveCaptureButton: some View {
+        Button("Live iPhone") {
+            pendingLiveContext = model.liveCapturePlanContext
+            showLiveCapture = true
+        }
+        .disabled(!model.canOpenLiveCapture)
+        .accessibilityIdentifier("open-live-iphone")
     }
 }
 
@@ -51,11 +114,7 @@ private struct PlanPDFCanvas: UIViewRepresentable {
         pdfView.autoScales = true
         pdfView.displayMode = .singlePage
         pdfView.displayDirection = .vertical
-        if let url = FloorcamCoreResources.url(forResource: "synthetic-floor-plan", withExtension: "pdf"),
-           let doc = PDFDocument(url: url)
-        {
-            pdfView.document = doc
-        }
+        context.coordinator.attachDocument(to: pdfView, model: model)
         pdfView.onViewportChange = { [weak coordinator = context.coordinator] view in
             coordinator?.syncViewport(from: view)
             coordinator?.syncPinButtons()
@@ -79,6 +138,7 @@ private struct PlanPDFCanvas: UIViewRepresentable {
 
     func updateUIView(_ uiView: PDFView, context: Context) {
         context.coordinator.model = model
+        context.coordinator.attachDocument(to: uiView, model: model)
         context.coordinator.syncPinButtons()
     }
 
@@ -88,9 +148,23 @@ private struct PlanPDFCanvas: UIViewRepresentable {
         weak var pdfView: PDFView?
         weak var pinOverlay: PinPassThroughOverlay?
         private var pinButtons: [String: UIButton] = [:]
+        private var loadedRevision: UUID?
 
         init(model: ReviewViewModel) {
             self.model = model
+        }
+
+        func attachDocument(to pdfView: PDFView, model: ReviewViewModel) {
+            let revision = model.planRevision
+            guard revision != loadedRevision,
+                  let data = model.displayPDFData,
+                  let document = PDFDocument(data: data),
+                  let page = document.page(at: model.displayPageIndex)
+            else { return }
+            loadedRevision = revision
+            pdfView.document = document
+            pdfView.go(to: page)
+            (pdfView as? ObservingPDFView)?.resetZoomForPlanChange()
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -109,7 +183,13 @@ private struct PlanPDFCanvas: UIViewRepresentable {
 
         func syncPinButtons() {
             guard let pdfView, let page = pdfView.currentPage, let pinOverlay else { return }
-            pdfView.accessibilityValue = PlanCanvasAccessibility.canvasValue(pdfView: pdfView, page: page)
+            pdfView.accessibilityValue = PlanCanvasAccessibility.canvasValue(
+                pdfView: pdfView,
+                page: page,
+                syntheticAlignmentMarks: model.usesBundledSyntheticPlan
+                    ? (FixtureLiterals.alignmentPlanA, FixtureLiterals.alignmentPlanB)
+                    : nil
+            )
             if pinOverlay.frame != pdfView.bounds {
                 pinOverlay.frame = pdfView.bounds
             }
@@ -194,6 +274,14 @@ private final class ObservingPDFView: PDFView {
         configureZoomLimitsIfNeeded()
         attachDocumentScrollObserverIfNeeded()
         onViewportChange?(self)
+    }
+
+    func resetZoomForPlanChange() {
+        didConfigureZoomLimits = false
+        scrollOffsetObservation = nil
+        scrollZoomObservation = nil
+        autoScales = true
+        setNeedsLayout()
     }
 
     /// After the document lays out, pin zoom range to fit-scale so pinch can change `scaleFactor`.

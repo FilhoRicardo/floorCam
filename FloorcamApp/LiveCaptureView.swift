@@ -7,6 +7,7 @@ struct LiveCaptureView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var model = LiveCaptureViewModel()
 
+  var localPlanContext: LiveCapturePlanContext?
   let onComplete: (LiveCaptureResult) -> Void
 
   var body: some View {
@@ -44,7 +45,7 @@ struct LiveCaptureView: View {
         }
       }
       .onAppear {
-        model.begin { result in
+        model.begin(localPlanContext: localPlanContext) { result in
           onComplete(result)
         }
       }
