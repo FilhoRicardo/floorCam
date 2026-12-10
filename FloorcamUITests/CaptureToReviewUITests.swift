@@ -7,6 +7,30 @@ final class CaptureToReviewUITests: XCTestCase {
     continueAfterFailure = false
   }
 
+  func testUnreadableLocalPDFShowsVisibleError() throws {
+    let app = XCUIApplication()
+    app.launchArguments += ["-UITestShowUnreadablePDFError"]
+    app.launch()
+
+    let status = app.staticTexts["plan-status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 5))
+    XCTAssertTrue(status.label.contains("Could not read this PDF"))
+  }
+
+  func testLocalPlanRequiresReferencePointsBeforeLiveCapture() throws {
+    let app = XCUIApplication()
+    app.launchArguments += ["-UITestImportBundledPDFAsLocal"]
+    app.launch()
+
+    let status = app.staticTexts["plan-status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 5))
+    XCTAssertTrue(status.label.contains("reference points"))
+
+    let liveButton = app.buttons["open-live-iphone"]
+    XCTAssertTrue(liveButton.waitForExistence(timeout: 3))
+    XCTAssertFalse(liveButton.isEnabled)
+  }
+
   func testSyntheticPlanReviewFlowWithPanZoomAndStillImage() throws {
     let app = XCUIApplication()
     app.launch()

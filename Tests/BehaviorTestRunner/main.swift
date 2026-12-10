@@ -102,6 +102,8 @@ enum BehaviorTestRunner {
               !LiveFrameMonotonicFreshness.hasRecentDelivery(receivedAt: nil, now: 13)
         else { throw TestFailure("stopped or absent AR frame stream must not be eligible") }
 
+        try runLocalPlanDocumentBehaviorTests(pdf: pdf)
+
         let stale = LiveFrameMonotonicFreshness.rejectionMessage(
             for: .captureStill,
             frameTimestamp: 0.5,
@@ -111,6 +113,42 @@ enum BehaviorTestRunner {
         if stale == nil || !stale!.contains("stale") {
             throw TestFailure("expected stale frame rejection")
         }
+    }
+
+    private static func runLocalPlanDocumentBehaviorTests(pdf: Data) throws {
+        if (try? LocalPlanDocument(pdfData: Data("bad".utf8), pageIndex: 0)) != nil {
+            throw TestFailure("expected unreadable PDF rejection")
+        }
+        do {
+            _ = try LocalPlanDocument(pdfData: pdf, pageIndex: 99)
+            throw TestFailure("expected unavailable page rejection")
+        } catch let error as LocalPlanDocumentError {
+            guard error == .pageUnavailable(requested: 99, pageCount: 1) else {
+                throw TestFailure("unexpected page error: \(error)")
+            }
+        }
+        let document = try LocalPlanDocument(pdfData: pdf, pageIndex: 0)
+        guard document.pdfData == pdf else {
+            throw TestFailure("local plan must preserve original PDF bytes")
+        }
+        let planA = FixtureLiterals.alignmentPlanA
+        let planB = FixtureLiterals.alignmentPlanB
+        try PlanReferenceValidation.validate(planA: planA, planB: planB)
+        let context = try LiveCapturePlanContext(document: document, planReferenceA: planA, planReferenceB: planB)
+        var session = CaptureReviewSession(planPDF: context.planPDF)
+        try session.alignTwoKnownPoints(
+            fieldA: FixtureLiterals.alignmentFieldA,
+            planA: context.planReferenceA,
+            fieldB: FixtureLiterals.alignmentFieldB,
+            planB: context.planReferenceB
+        )
+        let pin = try session.placeLiveCapture(
+            fieldPosition: FixtureLiterals.offAxisFieldCapture,
+            photoID: "live-local-plan-context"
+        )
+        let livePlan = session.planPosition(for: pin)
+        try assertClose(livePlan.x, FixtureLiterals.offAxisPlanMark.x)
+        try assertClose(livePlan.y, FixtureLiterals.offAxisPlanMark.y)
     }
 
     private static func assertClose(_ actual: CGFloat, _ expected: CGFloat, tolerance: CGFloat = 0.5) throws {

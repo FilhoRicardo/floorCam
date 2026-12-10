@@ -31,14 +31,21 @@ final class LiveCaptureViewModel: NSObject {
   private let worldTrackingSupported = ARWorldTrackingConfiguration.isSupported
 
   private var captureSession: CaptureReviewSession?
+  private var activeLocalPlanContext: LiveCapturePlanContext?
+  private var planAlignmentA = FixtureLiterals.alignmentPlanA
+  private var planAlignmentB = FixtureLiterals.alignmentPlanB
   private var stillImages: [String: UIImage] = [:]
   private var onFinish: ((LiveCaptureResult) -> Void)?
 
   var arViewSession: ARSession { arSession }
 
-  func begin(onFinish: @escaping (LiveCaptureResult) -> Void) {
+  func begin(
+    localPlanContext: LiveCapturePlanContext? = nil,
+    onFinish: @escaping (LiveCaptureResult) -> Void
+  ) {
     self.onFinish = onFinish
     refreshAuthorization()
+    activeLocalPlanContext = localPlanContext
     reloadCaptureSession()
     startSessionIfPossible()
   }
@@ -61,8 +68,16 @@ final class LiveCaptureViewModel: NSObject {
   }
 
   private func reloadCaptureSession() {
+    if let context = activeLocalPlanContext {
+      captureSession = CaptureReviewSession(planPDF: context.planPDF)
+      planAlignmentA = context.planReferenceA
+      planAlignmentB = context.planReferenceB
+      return
+    }
     do {
       captureSession = try CaptureReviewSession.loadBundledSyntheticPlan()
+      planAlignmentA = FixtureLiterals.alignmentPlanA
+      planAlignmentB = FixtureLiterals.alignmentPlanB
     } catch {
       statusMessage = "Failed to load plan fixture: \(error.localizedDescription)"
     }
@@ -159,9 +174,9 @@ final class LiveCaptureViewModel: NSObject {
     do {
       try captureSession.alignTwoKnownPoints(
         fieldA: fieldA,
-        planA: FixtureLiterals.alignmentPlanA,
+        planA: planAlignmentA,
         fieldB: fieldB,
-        planB: FixtureLiterals.alignmentPlanB
+        planB: planAlignmentB
       )
       self.captureSession = captureSession
       statusMessage = "Alignment locked. Capture stills to add pins."

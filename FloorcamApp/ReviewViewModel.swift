@@ -4,6 +4,11 @@ import Foundation
 import Observation
 import UIKit
 
+enum ReviewPlanSource: Equatable {
+    case bundledSynthetic
+    case local(LocalPlanDocument)
+}
+
 @MainActor
 @Observable
 final class ReviewViewModel {
@@ -12,8 +17,12 @@ final class ReviewViewModel {
     var presentedPhoto: PresentedPhoto?
     var statusMessage = "Align two known plan points, then review pins."
 
+    private(set) var planSource: ReviewPlanSource = .bundledSynthetic
+    private(set) var planRevision = UUID()
+    private(set) var planReferencePoints: [CGPoint] = []
+    var selectedPageIndex = 0
+
     private var session: CaptureReviewSession?
-    private var alignmentPlanPoints: [CGPoint] = []
     private let liveStillStore = LiveStillMemoryStore()
 
     struct PresentedPhoto: Identifiable {
@@ -22,10 +31,79 @@ final class ReviewViewModel {
         let image: UIImage
     }
 
+    var usesBundledSyntheticPlan: Bool {
+        if case .bundledSynthetic = planSource { return true }
+        return false
+    }
+
+    var displayPDFData: Data? {
+        switch planSource {
+        case .bundledSynthetic:
+            if let url = FloorcamCoreResources.url(forResource: "synthetic-floor-plan", withExtension: "pdf") {
+                return try? Data(contentsOf: url)
+            }
+            return Bundle.main.url(forResource: "synthetic-floor-plan", withExtension: "pdf").flatMap {
+                try? Data(contentsOf: $0)
+            }
+        case let .local(document):
+            return document.pdfData
+        }
+    }
+
+    var displayPageIndex: Int {
+        switch planSource {
+        case .bundledSynthetic:
+            return 0
+        case let .local(document):
+            return document.pageIndex
+        }
+    }
+
+    var pageCount: Int {
+        switch planSource {
+        case .bundledSynthetic:
+            return 1
+        case let .local(document):
+            return document.pageCount
+        }
+    }
+
+    var activePageHeight: CGFloat {
+        switch planSource {
+        case .bundledSynthetic:
+            return FixtureLiterals.pageHeight
+        case let .local(document):
+            return document.pageSize.height
+        }
+    }
+
+    var canOpenLiveCapture: Bool {
+        switch planSource {
+        case .bundledSynthetic:
+            return true
+        case .local:
+            return planReferencePoints.count == 2
+        }
+    }
+
+    var liveCapturePlanContext: LiveCapturePlanContext? {
+        guard case let .local(document) = planSource,
+              planReferencePoints.count == 2
+        else { return nil }
+        return try? LiveCapturePlanContext(
+            document: document,
+            planReferenceA: planReferencePoints[0],
+            planReferenceB: planReferencePoints[1]
+        )
+    }
+
     func loadFixture() {
         do {
             session = try CaptureReviewSession.loadBundledSyntheticPlan()
-            alignmentPlanPoints = []
+            planSource = .bundledSynthetic
+            planRevision = UUID()
+            selectedPageIndex = 0
+            planReferencePoints = []
             pins = []
             presentedPhoto = nil
             statusMessage = "Tap alignment marks A and B on the plan."
@@ -34,10 +112,70 @@ final class ReviewViewModel {
         }
     }
 
+    /// Launch-argument hooks for UI tests (`-UITest…`); not used in normal app flows.
+    func applyUITestLaunchArguments() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-UITestShowUnreadablePDFError") {
+            importLocalPDF(data: Data("not-a-pdf".utf8))
+            return
+        }
+        if args.contains("-UITestImportBundledPDFAsLocal") {
+            guard let url = FloorcamCoreResources.url(forResource: "synthetic-floor-plan", withExtension: "pdf")
+                ?? Bundle.main.url(forResource: "synthetic-floor-plan", withExtension: "pdf"),
+                let data = try? Data(contentsOf: url)
+            else {
+                statusMessage = LocalPlanDocumentError.unreadable.userMessage
+                return
+            }
+            importLocalPDF(data: data)
+        }
+    }
+
+    func importLocalPDF(data: Data) {
+        do {
+            let document = try LocalPlanDocument(pdfData: data, pageIndex: 0)
+            planSource = .local(document)
+            planRevision = UUID()
+            selectedPageIndex = 0
+            session = document.captureSession
+            planReferencePoints = []
+            pins = []
+            presentedPhoto = nil
+            if document.pageCount > 1 {
+                statusMessage = "Choose a page, then tap two plan reference points before live capture."
+            } else {
+                statusMessage = "Tap two plan reference points on the page before live capture."
+            }
+        } catch let error as LocalPlanDocumentError {
+            statusMessage = error.userMessage
+        } catch {
+            statusMessage = LocalPlanDocumentError.unreadable.userMessage
+        }
+    }
+
+    func selectPage(index: Int) {
+        guard case let .local(document) = planSource else { return }
+        do {
+            let updated = try document.withPageIndex(index)
+            planSource = .local(updated)
+            planRevision = UUID()
+            selectedPageIndex = index
+            session = updated.captureSession
+            planReferencePoints = []
+            pins = []
+            presentedPhoto = nil
+            statusMessage = "Tap two plan reference points on this page before live capture."
+        } catch let error as LocalPlanDocumentError {
+            statusMessage = error.userMessage
+        } catch {
+            statusMessage = LocalPlanDocumentError.unreadable.userMessage
+        }
+    }
+
     func applyLiveCaptureResult(_ result: LiveCaptureResult) {
         guard !result.pins.isEmpty, !result.stills.isEmpty else { return }
         session = result.session
-        alignmentPlanPoints = []
+        planReferencePoints = []
         pins = result.pins
         presentedPhoto = nil
         for (photoID, image) in result.stills {
@@ -48,15 +186,48 @@ final class ReviewViewModel {
 
     func handlePlanTap(at planPoint: CGPoint) {
         guard !pins.contains(where: { $0.photoID.hasPrefix("live-") }), var session else { return }
-        if alignmentPlanPoints.count < 2 {
-            alignmentPlanPoints.append(snapAlignmentTap(planPoint))
-            if alignmentPlanPoints.count == 2 {
+
+        switch planSource {
+        case .bundledSynthetic:
+            handleSyntheticPlanTap(at: planPoint, session: &session)
+        case .local:
+            handleLocalPlanTap(at: planPoint)
+            self.session = session
+        }
+    }
+
+    private func handleLocalPlanTap(at planPoint: CGPoint) {
+        if planReferencePoints.count < 2 {
+            if planReferencePoints.count == 1 {
+                do {
+                    try PlanReferenceValidation.validate(planA: planReferencePoints[0], planB: planPoint)
+                } catch let error as PlanReferenceSelectionError {
+                    statusMessage = error.userMessage
+                    return
+                } catch {
+                    statusMessage = "Could not use that reference point."
+                    return
+                }
+            }
+            planReferencePoints.append(planPoint)
+            if planReferencePoints.count == 2 {
+                statusMessage = "Reference points set. Open Live iPhone and record field marks A and B."
+            } else {
+                statusMessage = "Tap the second plan reference point."
+            }
+        }
+    }
+
+    private func handleSyntheticPlanTap(at planPoint: CGPoint, session: inout CaptureReviewSession) {
+        if planReferencePoints.count < 2 {
+            planReferencePoints.append(snapAlignmentTap(planPoint))
+            if planReferencePoints.count == 2 {
                 do {
                     try session.alignTwoKnownPoints(
                         fieldA: FixtureLiterals.alignmentFieldA,
-                        planA: alignmentPlanPoints[0],
+                        planA: planReferencePoints[0],
                         fieldB: FixtureLiterals.alignmentFieldB,
-                        planB: alignmentPlanPoints[1]
+                        planB: planReferencePoints[1]
                     )
                     _ = try session.placeSimulatedStill(
                         fieldPosition: FixtureLiterals.offAxisFieldCapture,
@@ -66,7 +237,7 @@ final class ReviewViewModel {
                     pins = session.allPins
                     statusMessage = "Simulated still placed. Tap the pin on mark P."
                 } catch CaptureReviewError.degenerateAlignment(let reason) {
-                    alignmentPlanPoints = []
+                    planReferencePoints = []
                     statusMessage = "Alignment rejected: \(reason)"
                 } catch {
                     statusMessage = "Alignment failed: \(error)"
@@ -81,7 +252,7 @@ final class ReviewViewModel {
         viewport = ReviewViewport(
             scale: scale,
             contentOffset: contentOffset,
-            pageHeight: FixtureLiterals.pageHeight
+            pageHeight: activePageHeight
         )
     }
 

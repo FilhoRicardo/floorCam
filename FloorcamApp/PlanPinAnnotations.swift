@@ -5,16 +5,21 @@ import UIKit
 /// Accessibility snapshot of the live PDF page projection (mediaBox → view space).
 @MainActor
 enum PlanCanvasAccessibility {
-    static func canvasValue(pdfView: PDFView, page: PDFPage) -> String {
+    static func canvasValue(
+        pdfView: PDFView,
+        page: PDFPage,
+        syntheticAlignmentMarks: (CGPoint, CGPoint)? = nil
+    ) -> String {
         let mediaBox = page.bounds(for: .mediaBox)
         let pageFrame = pdfView.convert(mediaBox, from: page)
-        let alignA = pdfView.convert(FixtureLiterals.alignmentPlanA, from: page)
-        let alignB = pdfView.convert(FixtureLiterals.alignmentPlanB, from: page)
-        return [
-            rectToken("pageFrame", pageFrame),
-            pointToken("alignA", alignA),
-            pointToken("alignB", alignB),
-        ].joined(separator: ";")
+        var tokens = [rectToken("pageFrame", pageFrame)]
+        if let syntheticAlignmentMarks {
+            let alignA = pdfView.convert(syntheticAlignmentMarks.0, from: page)
+            let alignB = pdfView.convert(syntheticAlignmentMarks.1, from: page)
+            tokens.append(pointToken("alignA", alignA))
+            tokens.append(pointToken("alignB", alignB))
+        }
+        return tokens.joined(separator: ";")
     }
 
     private static func rectToken(_ key: String, _ rect: CGRect) -> String {

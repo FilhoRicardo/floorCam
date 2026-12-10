@@ -65,6 +65,30 @@ final class CaptureToReviewFlowTests: XCTestCase {
         }
     }
 
+    func testCustomPlanReferencesAlignWithoutFixtureMarks() throws {
+        let pdf = try Data(contentsOf: XCTUnwrap(FloorcamCoreResources.url(
+            forResource: "synthetic-floor-plan",
+            withExtension: "pdf"
+        )))
+        let document = try LocalPlanDocument(pdfData: pdf, pageIndex: 0)
+        let planA = CGPoint(x: 72, y: 144)
+        let planB = CGPoint(x: 432, y: 144)
+        var session = document.captureSession
+        try session.alignTwoKnownPoints(
+            fieldA: FixtureLiterals.alignmentFieldA,
+            planA: planA,
+            fieldB: FixtureLiterals.alignmentFieldB,
+            planB: planB
+        )
+        let pin = try session.placeSimulatedStill(
+            fieldPosition: FixtureLiterals.offAxisFieldCapture,
+            photoID: "local-plan-still"
+        )
+        let planPoint = session.planPosition(for: pin)
+        XCTAssertEqual(planPoint.x, FixtureLiterals.offAxisPlanMark.x, accuracy: 0.5)
+        XCTAssertEqual(planPoint.y, FixtureLiterals.offAxisPlanMark.y, accuracy: 0.5)
+    }
+
     func testOpeningPinReturnsBundledPhotoID() throws {
         var session = try CaptureReviewSession.loadBundledSyntheticPlan()
         try session.alignTwoKnownPoints(
